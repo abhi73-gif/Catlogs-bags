@@ -7,12 +7,25 @@ const base='/rest/v1/nq_catalog?id=eq.1'
 const storage='/storage/v1/object/'
 const bucket='nq-catalog'
 const cookie='__Host-nq'
-function remote(path:string,init:RequestInit={},auth=false){
- const url=env.SUPABASE_URL?.replace(/\/$/,'')
- if(!url||!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url))throw Error('Invalid Supabase URL')
+class ConfigError extends Error {}
+function failure(error:unknown){
+ const code=error instanceof ConfigError?error.message:'CATALOG_UNEXPECTED'
+ console.error('Catalogue error',code)
+ return json({error:code},503)
+}
+function clean(v?:string){return (v||'').trim().replace(/^["']|["']$/g,'').trim()}
+async function remote(path:string,init:RequestInit={},auth=false){
+ const url=clean(env.SUPABASE_URL).replace(/\/+$/,'')
+ if(!url)throw new ConfigError('URL_MISSING')
+ if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url))throw new ConfigError('URL_INVALID')
+ const apiKey=clean(auth?env.SUPABASE_PUBLISHABLE_KEY:env.SUPABASE_SECRET_KEY)
+ if(!apiKey)throw new ConfigError(auth?'PUBLISHABLE_KEY_MISSING':'SECRET_KEY_MISSING')
+ if(!auth&&apiKey.startsWith('sb_publishable_'))throw new ConfigError('SECRET_KEY_WRONG_TYPE')
  const headers=new Headers(init.headers)
- headers.set('apikey',auth?env.SUPABASE_PUBLISHABLE_KEY:env.SUPABASE_SECRET_KEY)
- return fetch(url+path,{...init,headers,redirect:'error'})
+ headers.set('apikey',apiKey)
+ if(!auth&&apiKey.startsWith('eyJ'))headers.set('Authorization','Bearer '+apiKey)
+ try{return await fetch(url+path,{...init,headers,redirect:'error'})}
+ catch{throw new ConfigError('SUPABASE_UNREACHABLE')}
 }
 function token(req:Request){return req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-nq=([^;]+)/)?.[1]}
 async function authorized(req:Request){
@@ -24,8 +37,13 @@ async function authorized(req:Request){
 }
 async function row(){
  const res=await remote(base+'&select=revision,data')
- if(!res.ok)throw Error('Database')
+ if(!res.ok){
+ const detail=await res.json().catch(()=>null) as {code?:string}|null
+ const code=detail?.code
+ throw new ConfigError(code==='PGRST205'||code==='42P01'?'TABLE_NOT_FOUND':code==='42501'?'DB_PERMISSION_DENIED':'DATABASE_HTTP_'+res.status)
+ }
  const [value]=await res.json() as {revision:number,data:Data|null}[]
+ if(!value)throw new ConfigError('ROW_1_NOT_VISIBLE')
  return {revision:value.revision,data:upgrade(value.data??initial)}
 }
 function loginResponse(jwt='',ttl=0){
@@ -45,7 +63,7 @@ export async function GET(req:Request){
  return new Response(file.body,{headers:{'Content-Type':id.endsWith('mp4')?'video/mp4':'image/webp','X-Content-Type-Options':'nosniff','Cache-Control':'private,no-store'}})
  }
  return json({data:admin?data:{...data,items:data.items.filter(p=>p.visible).map(publicItem)},admin,revision})
- }catch{return json({error:'Check Supabase configuration and setup.sql'},503)}
+ }catch(e){return failure(e)}
 }
 export async function POST(req:Request){
  try{
@@ -95,5 +113,5 @@ export async function POST(req:Request){
  const prefixes=data.items.flatMap(p=>p.media).filter(m=>key.test(m)&&!keep.has(m))
  if(prefixes.length)await remote(storage+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes})}).catch(()=>{})
  return json({revision:revision+1})
- }catch{return json({},503)}
+ }catch(e){return failure(e)}
 }
