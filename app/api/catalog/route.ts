@@ -24,16 +24,19 @@ async function remote(path:string,init:RequestInit={},auth=false){
  const headers=new Headers(init.headers)
  headers.set('apikey',apiKey)
  if(!auth&&apiKey.startsWith('eyJ'))headers.set('Authorization','Bearer '+apiKey)
- try{return await fetch(url+path,{...init,headers,redirect:'error'})}
+ let response:Response
+ try{response=await fetch(url+path,{...init,headers,redirect:'manual'})}
  catch{throw new ConfigError('SUPABASE_UNREACHABLE')}
+ if(response.status>=300&&response.status<400)throw new ConfigError('SUPABASE_REDIRECT')
+ return response
 }
 function token(req:Request){return req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-nq=([^;]+)/)?.[1]}
 async function authorized(req:Request){
  const jwt=token(req)
- if(!jwt||!env.ADMIN_USER_ID)return false
+ if(!jwt||!clean(env.ADMIN_USER_ID))return false
  const res=await remote('/auth/v1/user',{headers:{Authorization:'Bearer '+jwt}},true)
  if(!res.ok)return false
- return (await res.json() as {id:string}).id===env.ADMIN_USER_ID
+ return (await res.json() as {id:string}).id===clean(env.ADMIN_USER_ID)
 }
 async function row(){
  const res=await remote(base+'&select=revision,data')
@@ -76,11 +79,14 @@ export async function POST(req:Request){
  }
  if(u.searchParams.has('login')){
  const {email,password}=await req.json() as {email:string,password:string}
- if(!email||!password||!env.ADMIN_USER_ID)return json({},401)
- const result=await remote('/auth/v1/token?grant_type=password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})},true)
+ if(!clean(env.ADMIN_USER_ID))throw new ConfigError('ADMIN_USER_ID_MISSING')
+ if(!email||!password)return json({},401)
+ const result=await remote('/auth/v1/token?grant_type=password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email.trim(),password})},true)
+ if(result.status===429)return json({},429)
+ if(result.status>=500)throw new ConfigError('AUTH_SERVICE_ERROR')
  if(!result.ok)return json({},401)
  const payload=await result.json() as {user:{id:string},access_token:string,expires_in:number}
- if(payload.user.id!==env.ADMIN_USER_ID)return json({},403)
+ if(payload.user.id!==clean(env.ADMIN_USER_ID))return json({},403)
  return loginResponse(payload.access_token,Math.min(3600,payload.expires_in))
  }
  if(!await authorized(req))return json({},401)
