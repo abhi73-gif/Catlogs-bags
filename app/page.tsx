@@ -69,13 +69,17 @@ export default function Page(){
  const [size,pickSize]=useState(''),[newGroup,newName]=useState(''),[adminGroup,scope]=useState('All'),[term,find]=useState('')
  const drag=useRef(0),dlg=useRef<HTMLDialogElement>(null),order=useRef(0)
  useEffect(()=>{
+ const openAdmin=()=>{if(location.hash==='#admin')show('admin')}
+ openAdmin()
+ window.addEventListener('hashchange',openAdmin)
  try{save(JSON.parse(localStorage.nqList||'[]'))}catch{}
  fetch(api,{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{data:Data,admin:boolean,setup:boolean,revision:number}>:Promise.reject()).then((s:{data:Data,admin:boolean,setup:boolean,revision:number})=>{
  set(s.data);auth(s)
  const id=new URLSearchParams(location.search).get('item'),item=s.data.items.find((p:Item)=>p.id===id&&p.visible)
- if(item)open(item)
- if(location.hash==='#admin')show('admin')
+ if(item&&location.hash!=='#admin')open(item)
+
  }).catch(()=>fail('Live catalogue unavailable. Showing the sample range. Reload to reconnect.'))
+ return ()=>window.removeEventListener('hashchange',openAdmin)
  },[])
  useEffect(()=>{if(view){dlg.current?.showModal();if(dlg.current)dlg.current.scrollTop=0}else dlg.current?.close()},[view])
  const items=data.items.filter(p=>p.visible),picks=items.filter(p=>p.feature&&p.media.length),heroes=picks.length?picks:items,hero=heroes[idx%heroes.length]
