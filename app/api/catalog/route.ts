@@ -56,10 +56,12 @@ function loginResponse(jwt='',ttl=0){
 }
 export async function GET(req:Request){
  try{
- const admin=await authorized(req)
+ const params=new URL(req.url).searchParams
+ const admin=params.has('studio')&&await authorized(req)
+ if(params.has('studio')&&!admin)return params.has('media')?json({},404):json({admin:false})
  const {data,revision}=await row()
- const id=new URL(req.url).searchParams.get('media')
- if(id){
+ const id=params.get('media')
+ if(id!==null){
  if(!key.test(id)||(!admin&&!data.items.some(p=>p.visible&&p.media.includes(id))))return json({},404)
  const file=await remote(storage+'authenticated/'+bucket+'/'+id)
  if(!file.ok)return json({},404)
@@ -67,6 +69,25 @@ export async function GET(req:Request){
  }
  return json({data:admin?data:{...data,items:data.items.filter(p=>p.visible).map(publicItem)},admin,revision})
  }catch(e){return failure(e)}
+}
+// Enforce byte limits even when Content-Length is absent.
+async function readBody(req:Request,limit:number){
+ if(Number(req.headers.get('content-length'))>limit)return null
+ const reader=req.body?.getReader()
+ if(!reader)return new ArrayBuffer(0)
+ const chunks:Uint8Array[]=[]
+ let size=0
+ while(true){
+  const {done,value}=await reader.read()
+  if(done)break
+  size+=value.byteLength
+  if(size>limit){await reader.cancel();return null}
+  chunks.push(value)
+ }
+ const bytes=new Uint8Array(size)
+ let offset=0
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+ return bytes.buffer
 }
 export async function POST(req:Request){
  try{
@@ -78,35 +99,40 @@ export async function POST(req:Request){
  return loginResponse()
  }
  if(u.searchParams.has('login')){
- const {email,password}=await req.json() as {email:string,password:string}
+ const input=await readBody(req,8192)
+ if(!input)return json({},413)
+ const {email,password}=JSON.parse(new TextDecoder().decode(input))??{}
+ if(typeof email!=='string'||typeof password!=='string'||!email.trim()||!password)return json({},400)
  if(!clean(env.ADMIN_USER_ID))throw new ConfigError('ADMIN_USER_ID_MISSING')
- if(!email||!password)return json({},401)
+ 
  const result=await remote('/auth/v1/token?grant_type=password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email.trim(),password})},true)
  if(result.status===429)return json({},429)
  if(result.status>=500)throw new ConfigError('AUTH_SERVICE_ERROR')
  if(!result.ok)return json({},401)
  const payload=await result.json() as {user:{id:string},access_token:string,expires_in:number}
- if(payload.user.id!==clean(env.ADMIN_USER_ID))return json({},403)
+ if(!payload.access_token||payload.user?.id!==clean(env.ADMIN_USER_ID))return json({},401)
  return loginResponse(payload.access_token,Math.min(3600,payload.expires_in))
  }
  if(!await authorized(req))return json({},401)
  const current=await row()
  const {data}=current
  if(u.searchParams.has('upload')){
- if(Number(req.headers.get('content-length'))>12582912)return json({},413)
- const b=await req.arrayBuffer(),at=(n:number)=>String.fromCharCode(...new Uint8Array(b.slice(n,n+4)))
- if(b.byteLength>12582912)return json({},413)
- const ext=at(0)==='RIFF'&&at(8)==='WEBP'?'webp':at(4)==='ftyp'&&req.headers.get('content-type')==='video/mp4'?'mp4':''
+ const b=await readBody(req,12582912)
+ if(!b)return json({},413)
+ const at=(n:number)=>String.fromCharCode(...new Uint8Array(b.slice(n,n+4)))
+
+ const ext=at(0)==='RIFF'&&at(8)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(at(12))?'webp':b.byteLength>=24&&at(4)==='ftyp'&&req.headers.get('content-type')==='video/mp4'?'mp4':''
  if(!ext)return json({},415)
  const id=crypto.randomUUID()+'.'+ext
  const upload=await remote(storage+bucket+'/'+id,{method:'POST',headers:{'Content-Type':ext==='mp4'?'video/mp4':'image/webp'},body:b})
  if(!upload.ok)return json({},502)
  return json({id})
  }
- const body=await req.text()
- if(new TextEncoder().encode(body).length>1500000)return json({},413)
- const {data:next,revision}:{data:Data,revision:number}=JSON.parse(body)
- if(!next||!Array.isArray(next.items)||!Array.isArray(next.groups)||!next.groups.length||!next.groups.every(g=>typeof g==='string'&&g.trim())||typeof next.title!=='string'||typeof next.intro!=='string'||next.items.some(p=>![p.id,p.code,p.name,p.info,p.stock].every(v=>typeof v==='string')||!p.name.trim()||!p.code.trim()||!next.groups.includes(p.group)||typeof p.visible!=='boolean'||typeof p.feature!=='boolean'||!Array.isArray(p.media)||p.media.length>12||p.media.some(m=>!key.test(m)&&!/^sample([0-9]|1[0-9]|2[0-8])$/.test(m)))||new Set(next.items.map(i=>i.code.toUpperCase())).size!==next.items.length)return json({},400)
+ const body=await readBody(req,1500000)
+ if(!body)return json({},413)
+ const {data:next,revision}:{data:Data,revision:number}=JSON.parse(new TextDecoder().decode(body))??{}
+ if(!next||!Array.isArray(next.items)||!Array.isArray(next.groups)||!next.groups.length||!next.groups.every(g=>typeof g==='string'&&g.trim())||typeof next.title!=='string'||typeof next.intro!=='string'||next.items.some(p=>!p||![p.id,p.code,p.name,p.info,p.stock].every(v=>typeof v==='string')||!p.name.trim()||!p.code.trim()||!next.groups.includes(p.group)||typeof p.visible!=='boolean'||typeof p.feature!=='boolean'||!Array.isArray(p.media)||p.media.length>12||p.media.some(m=>typeof m!=='string'||!key.test(m)&&!/^sample([0-9]|1[0-9]|2[0-8])$/.test(m)))||new Set(next.items.map(i=>i.code.toUpperCase())).size!==next.items.length)return json({},400)
+ if(new Set(next.items.map(p=>p.id)).size!==next.items.length)return json({},400)
  if(new Set(next.groups.map(g=>g.toLowerCase().trim())).size!==next.groups.length||next.groups.some(g=>g.trim().toLowerCase()==='all')||next.items.some(p=>
     (p.size!==undefined&&typeof p.size!=='string')||
     (p.rate!==undefined&&(typeof p.rate!=='string'||(p.rate!==''&&!/^\d{1,9}(\.\d{1,2})?$/.test(p.rate))))||
@@ -119,5 +145,5 @@ export async function POST(req:Request){
  const prefixes=data.items.flatMap(p=>p.media).filter(m=>key.test(m)&&!keep.has(m))
  if(prefixes.length)await remote(storage+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes})}).catch(()=>{})
  return json({revision:revision+1})
- }catch(e){return failure(e)}
+ }catch(e){return e instanceof SyntaxError?json({},400):failure(e)}
 }
