@@ -1,0 +1,99 @@
+import {env} from 'cloudflare:workers'
+import {initial,type Data,upgrade,publicItem} from '../../data'
+export const dynamic='force-dynamic'
+const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private,no-store'}})
+const key=/^[a-f0-9-]{36}\.(webp|mp4)$/
+const base='/rest/v1/nq_catalog?id=eq.1'
+const storage='/storage/v1/object/'
+const bucket='nq-catalog'
+const cookie='__Host-nq'
+function remote(path:string,init:RequestInit={},auth=false){
+ const url=env.SUPABASE_URL?.replace(/\/$/,'')
+ if(!url||!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url))throw Error('Invalid Supabase URL')
+ const headers=new Headers(init.headers)
+ headers.set('apikey',auth?env.SUPABASE_PUBLISHABLE_KEY:env.SUPABASE_SECRET_KEY)
+ return fetch(url+path,{...init,headers,redirect:'error'})
+}
+function token(req:Request){return req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-nq=([^;]+)/)?.[1]}
+async function authorized(req:Request){
+ const jwt=token(req)
+ if(!jwt||!env.ADMIN_USER_ID)return false
+ const res=await remote('/auth/v1/user',{headers:{Authorization:'Bearer '+jwt}},true)
+ if(!res.ok)return false
+ return (await res.json() as {id:string}).id===env.ADMIN_USER_ID
+}
+async function row(){
+ const res=await remote(base+'&select=revision,data')
+ if(!res.ok)throw Error('Database')
+ const [value]=await res.json() as {revision:number,data:Data|null}[]
+ return {revision:value.revision,data:upgrade(value.data??initial)}
+}
+function loginResponse(jwt='',ttl=0){
+ const r=json({})
+ r.headers.set('Set-Cookie',cookie+'='+jwt+'; HttpOnly; Secure; Path=/; SameSite=Strict; Max-Age='+ttl)
+ return r
+}
+export async function GET(req:Request){
+ try{
+ const admin=await authorized(req)
+ const {data,revision}=await row()
+ const id=new URL(req.url).searchParams.get('media')
+ if(id){
+ if(!key.test(id)||(!admin&&!data.items.some(p=>p.visible&&p.media.includes(id))))return json({},404)
+ const file=await remote(storage+'authenticated/'+bucket+'/'+id)
+ if(!file.ok)return json({},404)
+ return new Response(file.body,{headers:{'Content-Type':id.endsWith('mp4')?'video/mp4':'image/webp','X-Content-Type-Options':'nosniff','Cache-Control':'private,no-store'}})
+ }
+ return json({data:admin?data:{...data,items:data.items.filter(p=>p.visible).map(publicItem)},admin,revision})
+ }catch{return json({error:'Check Supabase configuration and setup.sql'},503)}
+}
+export async function POST(req:Request){
+ try{
+ const u=new URL(req.url)
+ if(req.headers.get('origin')!==u.origin||req.headers.get('x-nq')!=='1')return json({},403)
+ if(u.searchParams.has('logout')){
+ const jwt=token(req)
+ if(jwt)await remote('/auth/v1/logout?scope=local',{method:'POST',headers:{Authorization:'Bearer '+jwt}},true).catch(()=>{})
+ return loginResponse()
+ }
+ if(u.searchParams.has('login')){
+ const {email,password}=await req.json() as {email:string,password:string}
+ if(!email||!password||!env.ADMIN_USER_ID)return json({},401)
+ const result=await remote('/auth/v1/token?grant_type=password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})},true)
+ if(!result.ok)return json({},401)
+ const payload=await result.json() as {user:{id:string},access_token:string,expires_in:number}
+ if(payload.user.id!==env.ADMIN_USER_ID)return json({},403)
+ return loginResponse(payload.access_token,Math.min(3600,payload.expires_in))
+ }
+ if(!await authorized(req))return json({},401)
+ const current=await row()
+ const {data}=current
+ if(u.searchParams.has('upload')){
+ if(Number(req.headers.get('content-length'))>12582912)return json({},413)
+ const b=await req.arrayBuffer(),at=(n:number)=>String.fromCharCode(...new Uint8Array(b.slice(n,n+4)))
+ if(b.byteLength>12582912)return json({},413)
+ const ext=at(0)==='RIFF'&&at(8)==='WEBP'?'webp':at(4)==='ftyp'&&req.headers.get('content-type')==='video/mp4'?'mp4':''
+ if(!ext)return json({},415)
+ const id=crypto.randomUUID()+'.'+ext
+ const upload=await remote(storage+bucket+'/'+id,{method:'POST',headers:{'Content-Type':ext==='mp4'?'video/mp4':'image/webp'},body:b})
+ if(!upload.ok)return json({},502)
+ return json({id})
+ }
+ const body=await req.text()
+ if(new TextEncoder().encode(body).length>1500000)return json({},413)
+ const {data:next,revision}:{data:Data,revision:number}=JSON.parse(body)
+ if(!next||!Array.isArray(next.items)||!Array.isArray(next.groups)||!next.groups.length||!next.groups.every(g=>typeof g==='string'&&g.trim())||typeof next.title!=='string'||typeof next.intro!=='string'||next.items.some(p=>![p.id,p.code,p.name,p.info,p.stock].every(v=>typeof v==='string')||!p.name.trim()||!p.code.trim()||!next.groups.includes(p.group)||typeof p.visible!=='boolean'||typeof p.feature!=='boolean'||!Array.isArray(p.media)||p.media.length>12||p.media.some(m=>!key.test(m)&&!/^sample([0-9]|1[0-9]|2[0-8])$/.test(m)))||new Set(next.items.map(i=>i.code.toUpperCase())).size!==next.items.length)return json({},400)
+ if(new Set(next.groups.map(g=>g.toLowerCase().trim())).size!==next.groups.length||next.groups.some(g=>g.trim().toLowerCase()==='all')||next.items.some(p=>
+    (p.size!==undefined&&typeof p.size!=='string')||
+    (p.rate!==undefined&&(typeof p.rate!=='string'||(p.rate!==''&&!/^\d{1,9}(\.\d{1,2})?$/.test(p.rate))))||
+    (p.showRate!==undefined&&typeof p.showRate!=='boolean')))return json({},400)
+ if(revision!==current.revision)return json({},409)
+ const r=await remote(base+'&revision=eq.'+revision+'&select=revision',{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({data:next,revision:revision+1})})
+ if(!r.ok)return json({},502)
+ if(!(await r.json() as unknown[]).length)return json({},409)
+ const keep=new Set(next.items.flatMap(p=>p.media))
+ const prefixes=data.items.flatMap(p=>p.media).filter(m=>key.test(m)&&!keep.has(m))
+ if(prefixes.length)await remote(storage+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes})}).catch(()=>{})
+ return json({revision:revision+1})
+ }catch{return json({},503)}
+}
