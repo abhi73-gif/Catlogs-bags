@@ -23,7 +23,17 @@ html{--line:#14264326}
 .collections button>div{width:min(100%,116px);aspect-ratio:1;display:grid;place-items:center;overflow:hidden;background:#f8eee1;border-radius:50%;mix-blend-mode:multiply;margin-bottom:7px;transition:.45s}
 .collections button:hover>div{scale:1.06;rotate:-4deg}.collections strong{font:19px Georgia}.collections small{font:12px Arial;letter-spacing:0;color:#60716b}
 #catalogue{padding-block:58px}.card .visual{background:#f1e8da}.spec{display:flex;gap:5px;justify-content:space-between;font-size:14px;color:#59645d;margin-top:7px;flex-wrap:wrap}.spec b{color:var(--red)}
-.filters button.on{background:#142643}.filters{scrollbar-width:thin}.visual .sample,.collections .sample{background-color:#f6f0e6}.card strong{gap:6px}
+.filters button.on{background:#142643} .filters {
+ overflow-x: auto;
+ scrollbar-width: none;
+ -ms-overflow-style: none;
+ -webkit-overflow-scrolling: touch;
+}
+.filters::-webkit-scrollbar { display: none; }
+.filters button { flex-shrink: 0; }
+@media (prefers-reduced-motion: no-preference) {
+ .filters { scroll-behavior: smooth; }
+}.visual .sample,.collections .sample{background-color:#f6f0e6}.card strong{gap:6px}
 dialog.detail{width:100%;max-width:none;height:100dvh;max-height:none;border-radius:0;margin:0;background:#fffdf8;overflow-y:auto;animation:arrive .45s both}
 @keyframes arrive{from{opacity:.2;translate:0 6%}to{opacity:1;translate:0 0}}
 .detail .inside{max-width:980px;margin:auto;padding:0 28px 50px}.detail .close{position:fixed;right:4vw;top:12px;z-index:8;box-shadow:0 3px 12px #1233}
@@ -57,3 +67,20 @@ dialog.detail{width:100%;max-width:none;height:100dvh;max-height:none;border-rad
 .categoryRail .collections button{flex:1 0 138px;width:138px;overflow-wrap:anywhere}
 @media(max-width:740px){.categoryRail .collections{gap:8px;padding-right:8px}.categoryRail .collections button{width:112px;flex-basis:112px}}
 @media(prefers-reduced-motion:reduce){.categoryTitle button,.categoryRail .collections[aria-hidden]{display:none}}
+
+.bulkBadge {
+ display: block;
+ margin-top: 14px;
+ font-size: clamp(12px, 1vw, 14px);
+ font-weight: 600;
+ white-space: pre-wrap;
+ color: var(--ink);
+ opacity: .85;
+}
+.catalogueCopy h2 { margin-bottom: 12px; }
+.catalogueCopy p { margin: 0 0 22px; max-width: 62ch; }
+.heading .search { flex-shrink: 0; min-width: 0; }
+footer > div:first-child { max-width: min(100%, 420px); }
+footer h2 { margin-bottom: 4px; }
+footer p { margin: 0 0 10px; color: inherit; }
+.categoryRail .collections strong { line-height: 1.15; text-wrap: balance; }
