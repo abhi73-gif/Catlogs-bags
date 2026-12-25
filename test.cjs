@@ -39,5 +39,15 @@ const customer=(await read()).data
 assert.equal(customer.items.length,28)
 assert(!('rate' in customer.items[0]))
 assert.equal((await GET(new Request(url+'?media='+id))).status,404)
+cookie=''
+env.SUPABASE_URL=' "https://test.supabase.co/" '
+assert.equal((await read()).data.items.length,28)
+env.SUPABASE_SECRET_KEY=''
+assert.equal((await read()).error,'SECRET_KEY_MISSING')
+env.SUPABASE_SECRET_KEY='secret'
+global.fetch=async()=>new Response('{}',{status:401})
+assert.equal((await read()).error,'DATABASE_HTTP_401')
+global.fetch=async()=>Response.json([])
+assert.equal((await read()).error,'ROW_1_NOT_VISIBLE')
 console.log('Simulated Supabase checks passed')
 })()
