@@ -1,15 +1,18 @@
-
 'use client'
 import {useState,useEffect,useRef} from 'react'
 import {Plus,ChevronRight,X,ShoppingBag} from 'lucide-react'
-import {initial,renameGroup,type Item,type Data} from '../data'
+import {circleFit,featured,saveProduct,initial,renameGroup,type Item,type Data} from '../data'
 const api='/api/catalog'
 const icons=initial.groups.map(()=>ShoppingBag)
 function Media({src,item,play=false}:{src?:string,item:Item,play?:boolean}){
  if(!src){const Icon=icons[initial.groups.indexOf(item.group)]||ShoppingBag;return <div className="placeholder"><Icon size={70} strokeWidth={1}/><span>Photo on request</span></div>}
  if(src.startsWith('sample')){let index=Number(src.slice(6)),n=index>=20?index-20:index>=4?index-4:index,side=index>=20?3:index>=4?4:2;return <div role="img" aria-label={item.name+' illustration'} className="sample" style={{backgroundImage:'url(/'+(side===4?'range':side===3?'events':'bags')+'.webp)',backgroundSize:(100*side)+'% '+(100*side)+'%',backgroundPosition:(n%side)*100/(side-1)+'% '+Math.floor(n/side)*100/(side-1)+'%'}}/>}
  const url=api+'?studio&media='+src
- return src.endsWith('mp4')?<video src={url} controls={play} muted={!play} playsInline preload="metadata"/>:<img src={url} alt={item.name}/>
+ return src.endsWith('mp4')?<video src={url} controls={play} muted={!play} playsInline preload="metadata"/>:<img src={url} alt={item.name} onLoad={e=>{
+  const img=e.currentTarget
+  if(img.parentElement?.classList.contains('heroDisc'))
+   img.style.setProperty('--fit',circleFit(img.naturalWidth,img.naturalHeight))
+ }}/>
 }
 async function request(query:string,body?:Blob|string){
  const r=await fetch(api+query,{method:'POST',headers:{'x-nq':'1'},body})
@@ -30,7 +33,7 @@ async function prepare(f:File){
  if(f.type==='video/mp4'){if(f.size>12582912)throw Error('MP4 must be under 12 MB');return f}
  if(!/^image\/(jpeg|png|webp)$/.test(f.type)||f.size>20971520)throw Error('Choose JPG, PNG or WebP under 20 MB.')
  const b=await createImageBitmap(f),c=document.createElement('canvas'),scale=Math.min(1,1800/Math.max(b.width,b.height))
- c.width=Math.round(b.width*scale);c.height=Math.round(b.height*scale);c.getContext('2d')!.drawImage(b,0,0,c.width,c.height);b.close()
+ c.width=Math.max(1,Math.round(b.width*scale));c.height=Math.max(1,Math.round(b.height*scale));c.getContext('2d')!.drawImage(b,0,0,c.width,c.height);b.close()
  return new Promise<Blob>((ok,no)=>c.toBlob(x=>x?ok(x):no(Error('Could not process image')),'image/webp',.88))
 }
 
@@ -59,7 +62,16 @@ export default function Admin(){
  async function publish(next:Data){
  const r=await request('',JSON.stringify({data:next,revision:status.revision}));scope('All');find('');set(next);auth({...status,revision:r.revision});show('admin')
  }
- function form(p:Item){edit({...p});show('edit')}
+ const [position,setPosition]=useState(1)
+ const slides=featured(data.items)
+ const otherSlides=slides.filter(item=>item.id!==draft?.id)
+ function form(p:Item){
+  const index=slides.findIndex(item=>item.id===p.id)
+  setPosition(index<0?slides.length+1:index+1)
+  fail('')
+  edit({...p})
+  show('edit')
+ }
  function reorder(a:number,b:number){if(!draft||b<0||b>=draft.media.length)return;const media=draft.media.slice();media.splice(b,0,media.splice(a,1)[0]);edit({...draft,media})}
 
  return <dialog ref={dlg} aria-label="Catalogue studio" onCancel={e=>{e.preventDefault();if(!busy)location.assign('/')}}><div className="inside">
@@ -74,7 +86,10 @@ export default function Admin(){
  {settings.groups.map((g,i)=>{const n=settings.items.filter(p=>p.group===g).length;return <div key={i} className="groupRow"><input aria-label={'Category '+(i+1)} value={g} onChange={e=>{const value=e.target.value;if(settings.groups.some((x,j)=>j!==i&&x.toLowerCase()===value.toLowerCase())){fail('Category already exists');return}fail('');configure(renameGroup(settings,i,value))}}/><span>{n}</span><button disabled={n>0||settings.groups.length===1} aria-label="Remove category" onClick={()=>configure({...settings,groups:settings.groups.filter((_,j)=>j!==i)})}><X/></button></div>})}
  <div className="groupRow"><input placeholder="New category name" value={newGroup} onChange={e=>newName(e.target.value)}/><button onClick={()=>{const name=newGroup.trim();if(!name||['All',...settings.groups].some(g=>g.toLowerCase()===name.toLowerCase()))return fail('Choose a unique name');configure({...settings,groups:[...settings.groups,name]});newName('');fail('')}}>＋ Add</button></div>
  <button className="btn dark" disabled={busy} onClick={()=>work(async()=>{if(newGroup.trim())throw Error('Press Add for your new category first.');if(settings.groups.some(g=>!g.trim()||g!==g.trim()))throw Error('Enter a category name without extra spaces.');await publish(settings)})}>Save changes</button><button onClick={()=>show('admin')}>Cancel</button></>}
- {view==='edit'&&draft&&<form method="post" onSubmit={e=>{e.preventDefault();work(()=>publish({...data,items:[draft,...data.items.filter(p=>p.id!==draft.id)]}))}}>
+ {view==='edit'&&draft&&<form method="post" onSubmit={e=>{e.preventDefault();if(draft.feature && draft.visible && !draft.heroPhoto && !draft.media.length){
+  fail('Add a homepage photo or a product cover first.');return
+ }
+ work(()=>publish(saveProduct(data,draft,position)))}}>
  <h3>Product editor</h3><fieldset disabled={busy}>
  {(['name','code'] as const).map(k=><label key={k}>{k}<input value={draft[k]} required onChange={e=>edit({...draft,[k]:e.target.value})}/></label>)}
  <label>Size options · optional<textarea rows={2} placeholder="12 × 14 in, 14 × 16 in, 16 × 18 in" value={draft.size||''} onChange={e=>edit({...draft,size:e.target.value})}/></label>
@@ -83,7 +98,33 @@ export default function Admin(){
  <label>Description · optional<textarea rows={4} placeholder="Material, pockets, handle type, printing options…" value={draft.info} onChange={e=>edit({...draft,info:e.target.value})}/></label>
  <label>Category</label><select aria-label="Category" value={draft.group} onChange={e=>edit({...draft,group:e.target.value})}>{data.groups.map(g=><option key={g}>{g}</option>)}</select>
  <select aria-label="Availability" value={draft.stock} onChange={e=>edit({...draft,stock:e.target.value})}>{['Check availability','Ready stock','Made to order','Unavailable'].map(g=><option key={g}>{g}</option>)}</select>
- {(['feature','visible'] as const).map(k=><label key={k}><input type="checkbox" checked={draft[k]} onChange={e=>edit({...draft,[k]:e.target.checked})}/>{k==='feature'?'Feature on homepage':'Visible in catalogue'}</label>)}
+ <label><input type="checkbox" checked={draft.feature} onChange={e=>edit({...draft,feature:e.target.checked})}/>Feature on homepage</label>
+ {draft.feature && <div className="uploadArea featureBox">
+  <label htmlFor="homepagePhoto">Homepage photo</label>
+  <input id="homepagePhoto" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{
+   const file=e.target.files?.[0]
+   e.target.value=''
+   if(!file)return
+   work(async()=>{
+    if(!/^image\/(jpeg|png|webp)$/.test(file.type))throw Error('Choose a JPG, PNG or WebP photo.')
+    const result=await request('?upload',await prepare(file))
+    edit({...draft,heroPhoto:result.id})
+   })
+  }}/>
+  <p>For a seamless cream background, use a transparent PNG or a white backdrop. Your gallery stays separate.</p>
+  {(draft.heroPhoto||draft.media.length>0) && <div className="heroDisc">
+   <Media item={draft} src={draft.heroPhoto||draft.media[0]}/>
+  </div>}
+  {draft.heroPhoto?<button type="button" onClick={()=>edit({...draft,heroPhoto:undefined})}>Remove homepage photo</button>:<p>Using the first gallery photo when available.</p>}
+  <label htmlFor="heroRank">Homepage position</label>
+  <select id="heroRank" value={position} onChange={e=>setPosition(Number(e.target.value))}>
+   {Array.from({length:otherSlides.length+1},(_,i)=><option key={i} value={i+1}>
+    {i+1} · {otherSlides[i]?'Before '+otherSlides[i].name:'Last'}
+   </option>)}
+  </select>
+  {!draft.visible&&<p>Hidden products will not appear on the homepage.</p>}
+ </div>}
+ <label><input type="checkbox" checked={draft.visible} onChange={e=>edit({...draft,visible:e.target.checked})}/>Visible in catalogue</label>
  <p>First photo is the cover. Drag to reorder or use arrows. Up to 12 files. MP4 up to 12 MB.</p>
  {draft.media.map((m,i)=><div className="thumb" key={m} draggable onDragStart={()=>order.current=i} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();reorder(order.current,i)}}><Media src={m} item={draft}/><button type="button" onClick={()=>reorder(i,i-1)}>↑</button><button type="button" onClick={()=>reorder(i,i+1)}>↓</button><button type="button" onClick={()=>edit({...draft,media:draft.media.filter((_,j)=>i!==j)})}>Remove</button></div>)}
  <div className="uploadArea"><label htmlFor="photos">Add photos or videos · {draft.media.filter(m=>!m.startsWith('sample')).length}/12</label><input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4" onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';work(async()=>{let media=draft.media.filter(m=>!m.startsWith('sample'));if(files.length+media.length>12)throw Error('Maximum 12 files');for(const f of files){const r=await request('?upload',await prepare(f));media=[...media,r.id];edit({...draft,media})}})}}/></div>
