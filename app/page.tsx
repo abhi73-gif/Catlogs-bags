@@ -1,7 +1,7 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
 import {ArrowUpRight,ArrowLeft,ArrowRight,Heart,Search,X,Phone,Check,MessageCircle,ShoppingBag,BriefcaseBusiness,Plane,Gift,Folder,Flag,Expand} from 'lucide-react'
-import {initial,upgrade,options,type Item,type Data} from './data'
+import {circleFit,featured,initial,upgrade,options,type Item,type Data} from './data'
 const api='/api/catalog',wa='https://wa.me/919313808356?text=',message=(s:string)=>wa+encodeURIComponent('Hello Novelty & Quality, '+s)
 const inr=(p:Item)=>p.showRate&&p.rate?new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2,minimumFractionDigits:0}).format(Number(p.rate)):''
 const icons=[BriefcaseBusiness,Plane,ShoppingBag,Folder,Gift,Flag]
@@ -9,7 +9,11 @@ function Media({src,item,play=false}:{src?:string,item:Item,play?:boolean}){
  if(!src){const Icon=icons[initial.groups.indexOf(item.group)]||ShoppingBag;return <div className="placeholder"><Icon size={70} strokeWidth={1}/><span>Photo on request</span></div>}
  if(src.startsWith('sample')){let index=Number(src.slice(6)),n=index>=20?index-20:index>=4?index-4:index,side=index>=20?3:index>=4?4:2;return <div role="img" aria-label={item.name+' illustration'} className="sample" style={{backgroundImage:'url(/'+(side===4?'range':side===3?'events':'bags')+'.webp)',backgroundSize:(100*side)+'% '+(100*side)+'%',backgroundPosition:(n%side)*100/(side-1)+'% '+Math.floor(n/side)*100/(side-1)+'%'}}/>}
  const url=api+'?media='+src
- return src.endsWith('mp4')?<video src={url} controls={play} muted={!play} playsInline preload="metadata"/>:<img src={url} alt={item.name}/>
+ return src.endsWith('mp4')?<video src={url} controls={play} muted={!play} playsInline preload="metadata"/>:<img src={url} alt={item.name} onLoad={e=>{
+  const img=e.currentTarget
+  if(img.parentElement?.classList.contains('heroDisc'))
+   img.style.setProperty('--fit',circleFit(img.naturalWidth,img.naturalHeight))
+ }}/>
 }
 function CategoryLoop({children}:{children:React.ReactNode}){
  const rail=useRef<HTMLDivElement>(null)
@@ -68,7 +72,7 @@ export default function Page(){
  useEffect(()=>{if(view){dlg.current?.showModal();if(dlg.current)dlg.current.scrollTop=0}else dlg.current?.close()},[view])
  const headline=data.title.trim().replace(/[.]+$/,'').split(/\s+/)
  const accent=headline.slice(-2).join(' ')==='your brand'?2:1
- const items=data.items.filter(p=>p.visible),picks=items.filter(p=>p.feature&&p.media.length),heroes=picks.length?picks:items,hero=heroes[idx%heroes.length]
+ const items=data.items.filter(p=>p.visible),heroes=featured(items),hero=heroes[idx%heroes.length]
  const list=items.filter(p=>(group==='All'||group===p.group)&&(!stock||p.stock==='Ready stock')&&[p.name,p.info,p.code,p.group,p.size||''].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
  const chosen=items.filter(p=>saved.includes(p.id))
  function toggle(p:Item){const arr=saved.includes(p.id)?saved.filter(x=>x!==p.id):[...saved,p.id];save(arr);localStorage.nqList=JSON.stringify(arr)}
@@ -86,7 +90,7 @@ export default function Page(){
  <section className="hero"><div className="copy"><label><span className="stroke"/> CUSTOM BAGS & CORPORATE GIFTS</label><h1>{headline.slice(0,-accent).join(' ')} <i>{headline.slice(-accent).join(' ')}</i></h1><p>{data.intro}</p><a className="btn dark" href="#catalogue">Explore catalogue <ArrowUpRight/></a>
  <span className="bulkBadge">Custom Logo Printing Available  ·  Bulk Orders</span></div>
  {hero&&<div className="stage" onPointerDown={e=>drag.current=e.clientX} onPointerUp={e=>{let dx=e.clientX-drag.current;if(Math.abs(dx)>45)move(dx>0?-1:1)}} onPointerMove={e=>{let r=e.currentTarget.getBoundingClientRect();e.currentTarget.style.setProperty('--turn',((e.clientX-r.left)/r.width-.5)*15+'deg')}}>
- <div className="halo"/><div className="orbit"/><button key={hero.id} className="object" onClick={e=>{if(!e.detail||Math.abs(e.clientX-drag.current)<45)open(hero)}}><Media src={hero.media[0]} item={hero}/></button>
+ <button key={hero.id} className="object" onClick={e=>{if(!e.detail||Math.abs(e.clientX-drag.current)<45)open(hero)}}><span className="heroDisc"><Media src={hero.heroPhoto||hero.media[0]} item={hero}/></span></button>
  <div className="control"><button aria-label="Previous product" onClick={()=>move(-1)}><ArrowLeft/></button><button onClick={()=>open(hero)}>{hero.name}</button><button aria-label="Next product" onClick={()=>move(1)}><ArrowRight/></button></div></div>}
  </section>
  <section id="range"><CategoryLoop>{data.groups.map((g,j)=>{const products=items.filter(p=>p.group===g),cover=products.find(p=>p.media.length),Icon=icons[j%icons.length];return <button key={g} onClick={()=>browse(g)} className={group===g?'picked':''}><div>{cover?<Media item={cover} src={cover.media[0]}/>:<Icon size={40}/>}</div><strong>{g}</strong><small>{products.length} {products.length===1?'product':'products'}</small></button>})}</CategoryLoop></section>
