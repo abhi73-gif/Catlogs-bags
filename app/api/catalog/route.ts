@@ -62,7 +62,7 @@ export async function GET(req:Request){
  const {data,revision}=await row()
  const id=params.get('media')
  if(id!==null){
- if(!key.test(id)||(!admin&&!data.items.some(p=>p.visible&&p.media.includes(id))))return json({},404)
+ if(!key.test(id)||(!admin&&!data.items.some(p=>p.visible&&(p.media.includes(id)||(p.feature&&p.heroPhoto===id)))))return json({},404)
  const file=await remote(storage+'authenticated/'+bucket+'/'+id)
  if(!file.ok)return json({},404)
  return new Response(file.body,{headers:{'Content-Type':id.endsWith('mp4')?'video/mp4':'image/webp','X-Content-Type-Options':'nosniff','Cache-Control':'private,no-store'}})
@@ -132,6 +132,10 @@ export async function POST(req:Request){
  if(!body)return json({},413)
  const {data:next,revision}:{data:Data,revision:number}=JSON.parse(new TextDecoder().decode(body))??{}
  if(!next||!Array.isArray(next.items)||!Array.isArray(next.groups)||!next.groups.length||!next.groups.every(g=>typeof g==='string'&&g.trim())||typeof next.title!=='string'||typeof next.intro!=='string'||next.items.some(p=>!p||![p.id,p.code,p.name,p.info,p.stock].every(v=>typeof v==='string')||!p.name.trim()||!p.code.trim()||!next.groups.includes(p.group)||typeof p.visible!=='boolean'||typeof p.feature!=='boolean'||!Array.isArray(p.media)||p.media.length>12||p.media.some(m=>typeof m!=='string'||!key.test(m)&&!/^sample([0-9]|1[0-9]|2[0-8])$/.test(m)))||new Set(next.items.map(i=>i.code.toUpperCase())).size!==next.items.length)return json({},400)
+ if(next.items.some(p=>
+  (p.heroPhoto!==undefined && (typeof p.heroPhoto!=='string'||!key.test(p.heroPhoto)||!p.heroPhoto.endsWith('.webp'))) ||
+  (p.heroRank!==undefined && (!Number.isSafeInteger(p.heroRank)||p.heroRank<1))
+ ))return json({},400)
  if(new Set(next.items.map(p=>p.id)).size!==next.items.length)return json({},400)
  if(new Set(next.groups.map(g=>g.toLowerCase().trim())).size!==next.groups.length||next.groups.some(g=>g.trim().toLowerCase()==='all')||next.items.some(p=>
     (p.size!==undefined&&typeof p.size!=='string')||
@@ -141,8 +145,8 @@ export async function POST(req:Request){
  const r=await remote(base+'&revision=eq.'+revision+'&select=revision',{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({data:next,revision:revision+1})})
  if(!r.ok)return json({},502)
  if(!(await r.json() as unknown[]).length)return json({},409)
- const keep=new Set(next.items.flatMap(p=>p.media))
- const prefixes=data.items.flatMap(p=>p.media).filter(m=>key.test(m)&&!keep.has(m))
+ const keep=new Set(next.items.flatMap(p=>p.heroPhoto?[...p.media,p.heroPhoto]:p.media))
+ const prefixes=data.items.flatMap(p=>p.heroPhoto?[...p.media,p.heroPhoto]:p.media).filter(m=>key.test(m)&&!keep.has(m))
  if(prefixes.length)await remote(storage+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes})}).catch(()=>{})
  return json({revision:revision+1})
  }catch(e){return e instanceof SyntaxError?json({},400):failure(e)}
