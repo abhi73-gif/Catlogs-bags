@@ -1,6 +1,6 @@
 export const groups=['Work bags','Travel','Jute & carry','Office','Gifts','Events']
 const ranges=['Conference Bag|M.R. Bag|Brief Case|Portfolio Bag|Laptop Bag','Travelling Bag|Overnighter Bag|Trolley Bag','Jute Bag|Carry Bags','Conference File Folder|Cheque Book Folder|Ticket Folder|Organiser|Card Holder|Visiting Card Holder|ATM Card Holder','Mug|Medal|Wooden Items|Gents Wallet|Leather Key Chain|Ball Pens','Balloons|Caps|Demo Tent|Garden Umbrella|T-Shirt|Lanyard (Dori)']
-export type Item={size?:string,rate?:string,showRate?:boolean,id:string,name:string,group:string,code:string,info:string,stock:string,media:string[],feature:boolean,visible:boolean}
+export type Item={heroPhoto?:string,heroRank?:number,size?:string,rate?:string,showRate?:boolean,id:string,name:string,group:string,code:string,info:string,stock:string,media:string[],feature:boolean,visible:boolean}
 export type Data={edition?:number,groups:string[],items:Item[],title:string,intro:string}
 export const initial:Data={groups,title:'Bags that carry your brand',intro:'Bulk corporate bags, eco-friendly jute totes & promotional gifts from Karol Bagh, New Delhi — customised with your company logo printing. Shortlist your favourites and get a quick quote on WhatsApp.',items:ranges.flatMap((s,j)=>s.split('|').map((name,k)=>{
  const photo=['Conference Bag','Jute Bag','Travelling Bag','Mug'].indexOf(name)
@@ -27,6 +27,7 @@ export function renameGroup(d:Data,index:number,value:string){
 export function options(p:Item){return (p.size||'').split(/[,;\n]/).map(s=>s.trim()).filter(Boolean)}
 export function publicItem(p:Item){
  const {rate,showRate,...base}=p
+ if(!p.feature){delete base.heroPhoto;delete base.heroRank}
  return showRate===true&&rate?{...base,rate,showRate:true}:base
 }
 
@@ -58,4 +59,24 @@ export function upgrade(source:Data):Data {
     ? 'Carry Bag' : productNames.get(item.name) ?? item.name
   }))
  }
+}
+
+// Existing featured items keep their old sequence until a position is saved.
+export function featured(items:Item[]){
+ return items.filter(p=>p.visible && p.feature && (p.heroPhoto || p.media.length))
+  .sort((a,b)=>(a.heroRank ?? Infinity)-(b.heroRank ?? Infinity))
+}
+
+export function saveProduct(data:Data, draft:Item, position:number):Data {
+ const others=featured(data.items).filter(p=>p.id!==draft.id)
+ if(featured([draft]).length)others.splice(Math.max(0,position-1),0,draft)
+ const positions=new Map(others.map((p,i)=>[p.id,i+1]))
+ const exists=data.items.some(p=>p.id===draft.id)
+ const items=exists ? data.items.map(p=>p.id===draft.id?draft:p) : [draft,...data.items]
+ return {...data,items:items.map(p=>({...p,heroRank:positions.get(p.id)}))}
+}
+
+// Limit the diagonal of the contained photo to 98% of the circle diameter.
+export function circleFit(w:number,h:number){
+ return Math.max(w,h) * 98 / (Math.hypot(w,h)||1) + '%'
 }
